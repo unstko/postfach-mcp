@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from email import message_from_bytes, policy
 
 import pytest
+from imap_tools import MailMessage
 
 from postfach_mcp import message
 from tests.conftest import FakeMessage, fake_attachment
@@ -69,6 +70,12 @@ class TestReading:
             "seen": True,
             "size": 321,
         }
+
+    def test_summarize_reports_the_message_size_not_the_header_size(self):
+        # What a headers-only FETCH yields: the literal holds just the header.
+        header = b"Subject: x\r\n\r\n"
+        meta = b"1 (UID 7 FLAGS () RFC822.SIZE 4200000 BODY[HEADER] {14}"
+        assert message.summarize(MailMessage([(meta, header), b")"]))["size"] == 4200000
 
     def test_full_prefers_text(self):
         msg = FakeMessage(uid="1", text="plain text", html="<p>html</p>")
@@ -152,6 +159,25 @@ class TestBuildDraft:
         assert parsed["Message-ID"].endswith("@example.org>")
         assert parsed["Date"]
         assert "äöüß" in parsed.get_content()
+
+    def test_long_message_ids_are_not_encoded(self):
+        # Some systems issue message ids longer than a header line; RFC 2047
+        # encoding them would leave the reply without a parent.
+        parent = "<" + "a" * 90 + "@mail.example.org>"
+        draft = message.build_draft(
+            from_address="s@example.org",
+            to=["b@example.org"],
+            subject="Re: Hi",
+            body="x",
+            in_reply_to=parent,
+            references=["<root@example.org>", parent],
+        )
+        raw = draft.as_bytes(policy=message.DRAFT_POLICY)
+        assert b"In-Reply-To: " + parent.encode() + b"\r\n" in raw
+        assert b"=?utf-8?" not in raw
+        assert raw.count(b"\n") == raw.count(b"\r\n")
+        parsed = message_from_bytes(raw, policy=policy.default)
+        assert parsed["References"].split() == ["<root@example.org>", parent]
 
     def test_plain_text_by_default(self):
         draft = message.build_draft(

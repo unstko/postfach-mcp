@@ -75,7 +75,10 @@ class FakeMessage:
         self.text = text
         self.html = html
         self.flags = flags
-        self.size = size
+        # imap-tools: `size` is the length of what was fetched, `size_rfc822`
+        # what the server reports for the whole message.
+        self.size = 0
+        self.size_rfc822 = size
         self.attachments = attachments
         self.headers = headers or {}
 

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import functools
 from datetime import date
-from email.policy import SMTP
 from typing import Any
 
 from imap_tools import AND, H, MailMessageFlags
@@ -71,7 +70,7 @@ def _validate_uids(uids: list[str]) -> None:
     if not uids:
         raise ValueError("'uids' must contain at least one uid")
     for uid in uids:
-        if not uid.isdigit():
+        if not (uid.isascii() and uid.isdigit()):
             raise ValueError(f"invalid uid: {uid!r} (uids are numeric strings)")
 
 
@@ -282,6 +281,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
     )
     @_clean_errors
     def get_message(folder: str, uid: str) -> dict[str, Any]:
+        _validate_uids([uid])
         with imap.open_mailbox(account, folder) as mb:
             found = list(mb.fetch(uid_list=[uid], mark_seen=False))
         if not found:
@@ -317,6 +317,8 @@ def register(mcp: MCPServer, settings: Settings) -> None:
             raise ValueError(f"subject longer than {MAX_SUBJECT_CHARS} characters")
         if len(body) > MAX_BODY_CHARS:
             raise ValueError(f"body longer than {MAX_BODY_CHARS} characters")
+        if reply_to_uid:
+            _validate_uids([reply_to_uid])
         sender = message.resolve_sender(
             from_address, (account.from_address, *account.from_addresses)
         )
@@ -347,10 +349,7 @@ def register(mcp: MCPServer, settings: Settings) -> None:
                 html_alternative=account.draft_format == "html",
             )
             mb.append(
-                # The SMTP policy serializes with CRLF line endings, as the
-                # IMAP APPEND literal requires; the default policy would
-                # send bare LF and rely on server tolerance.
-                draft.as_bytes(policy=SMTP),
+                draft.as_bytes(policy=message.DRAFT_POLICY),
                 folder=account.drafts_folder,
                 flag_set=[MailMessageFlags.DRAFT, MailMessageFlags.SEEN],
             )

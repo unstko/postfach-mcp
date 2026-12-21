@@ -7,6 +7,17 @@ the tool surface and configuration may still change between minor releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- `list_messages`, `search_messages` and `list_headers` report the size of
+  the whole message; `size` used to be the size of its headers.
+- Replies to messages with very long message ids stay in their thread: the
+  ids in `In-Reply-To` and `References` are no longer RFC 2047-encoded.
+- An invalid uid passed to `get_message` or as `reply_to_uid` is explained
+  instead of ending in an opaque internal error.
+- A connection lost during the IMAP login is reported as such; `check` no
+  longer ends in a traceback.
+
 ## [0.2.0] - 2026-09-01
 
 Bulk-friendly triage: feedback from the first large mailbox clean-up

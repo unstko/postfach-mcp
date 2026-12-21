@@ -235,6 +235,10 @@ class TestGetMessage:
             folder="INBOX", uid="99",
         )  # fmt: skip
 
+    @pytest.mark.parametrize("uid", ["abc", "1:*", "*", "²", ""])
+    def test_invalid_uid_is_explained(self, server, fake_mailbox, uid):
+        call_error(server, "get_message", "invalid uid", folder="INBOX", uid=uid)
+
 
 class TestCreateDraft:
     def test_draft_lands_in_drafts_folder(self, server, fake_mailbox):
@@ -352,6 +356,14 @@ class TestCreateDraft:
         )  # fmt: skip
         assert fake_mailbox.appended == []
 
+    def test_invalid_reply_uid_is_explained(self, server, fake_mailbox):
+        fake_mailbox.add_folder("Drafts")
+        call_error(
+            server, "create_draft", "invalid uid",
+            to=["bob@example.org"], subject="Re: x", body="y", reply_to_uid="abc",
+        )  # fmt: skip
+        assert fake_mailbox.appended == []
+
     def test_header_injection_never_reaches_append(self, server, fake_mailbox):
         fake_mailbox.add_folder("Drafts")
         call_error(
@@ -383,6 +395,7 @@ class TestFlags:
 
     def test_non_numeric_uid_rejected(self, server, fake_mailbox):
         call_error(server, "mark_read", "numeric", folder="INBOX", uids=["1:*"])
+        call_error(server, "mark_read", "numeric", folder="INBOX", uids=["²"])
 
 
 class TestMoveMessages:

@@ -19,6 +19,7 @@ import re
 from collections.abc import Sequence
 from email.headerregistry import Address
 from email.message import EmailMessage
+from email.policy import SMTP, EmailPolicy
 from email.utils import formatdate, make_msgid, parseaddr
 from html.parser import HTMLParser
 from typing import Any
@@ -138,7 +139,9 @@ def summarize(msg: Any) -> dict[str, Any]:
         "from": _sender(msg),
         "subject": msg.subject,
         "seen": "\\Seen" in msg.flags,
-        "size": msg.size,
+        # Not `size`: listings fetch headers only, and that attribute is
+        # the length of what was fetched.
+        "size": msg.size_rfc822,
     }
 
 
@@ -190,6 +193,30 @@ def full(msg: Any, folder: str, max_body_chars: int = MAX_BODY_CHARS) -> dict[st
 
 
 # -- Writing ----------------------------------------------------------------
+
+
+class _DraftPolicy(EmailPolicy):
+    """SMTP policy that never encodes message ids.
+
+    The stock policy RFC 2047-encodes any word that does not fit on a line.
+    That is right for a subject, but an encoded message id matches nothing
+    and the reply falls out of its thread. These headers fold only between
+    ids, one per line."""
+
+    def fold(self, name: str, value: Any) -> str:
+        if name.lower() in ("in-reply-to", "references") and value.isascii():
+            return f"{name}: " + f"{self.linesep} ".join(value.split()) + self.linesep
+        return super().fold(name, value)
+
+    def fold_binary(self, name: str, value: Any) -> bytes:
+        if name.lower() in ("in-reply-to", "references") and value.isascii():
+            return self.fold(name, value).encode("ascii")
+        return super().fold_binary(name, value)
+
+
+# CRLF line endings, as the IMAP APPEND literal requires; the default policy
+# would send bare LF and rely on server tolerance.
+DRAFT_POLICY = _DraftPolicy(linesep=SMTP.linesep)
 
 
 def resolve_sender(requested: str | None, allowed: Sequence[str]) -> str:
