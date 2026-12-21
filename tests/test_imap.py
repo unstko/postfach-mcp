@@ -1,4 +1,6 @@
+import dataclasses
 import imaplib
+import ssl
 
 import pytest
 from imap_tools.errors import MailboxLoginError, MailboxMoveError
@@ -35,6 +37,49 @@ def test_connection_lost_during_login(fake_mailbox, account, error):
         with imap.open_mailbox(account):
             pass
     assert fake_mailbox.logged_out
+
+
+def test_server_certificate_is_verified(fake_mailbox, account):
+    # imaplib's own default context verifies neither chain nor host name.
+    with imap.open_mailbox(account):
+        pass
+    context = fake_mailbox.calls[0][1]["ssl_context"]
+    assert context.verify_mode is ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+
+
+def test_untrusted_certificate_is_named(fake_mailbox, account):
+    fake_mailbox.connect_error = ssl.SSLCertVerificationError("self-signed certificate")
+    with pytest.raises(imap.ImapError, match="certificate"):
+        with imap.open_mailbox(account):
+            pass
+
+
+def test_bad_login_response_is_not_passed_on(fake_mailbox, account):
+    # A BAD response may quote the LOGIN command, password included.
+    fake_mailbox.login_error = imaplib.IMAP4.error(
+        f'LOGIN command error: BAD [b\'LOGIN "u" "{account.password}"\']'
+    )
+    with pytest.raises(imap.ImapError, match="login failed") as excinfo:
+        with imap.open_mailbox(account):
+            pass
+    assert account.password not in str(excinfo.value)
+    # Nor may a logged traceback show it.
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__
+
+
+def test_non_ascii_password_does_not_leak_a_character(fake_mailbox, account):
+    secret = dataclasses.replace(account, password="secret-pässword")
+    try:
+        secret.password.encode("ascii")
+    except UnicodeEncodeError as err:
+        fake_mailbox.login_error = err
+    with pytest.raises(imap.ImapError, match="ASCII") as excinfo:
+        with imap.open_mailbox(secret):
+            pass
+    assert "xe4" not in str(excinfo.value)
+    assert excinfo.value.__suppress_context__
 
 
 def test_unknown_initial_folder(fake_mailbox, account):

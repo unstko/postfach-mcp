@@ -267,8 +267,13 @@ def fake_mailbox(monkeypatch) -> FakeMailBox:
     """Route postfach_mcp.imap through a FakeMailBox instance."""
     box = FakeMailBox()
 
-    def factory(host: str, port: int = 993, timeout: float | None = None):
-        box.calls.append(("connect", {"host": host, "port": port, "timeout": timeout}))
+    def factory(host: str, port: int = 993, timeout: float | None = None, ssl_context: Any = None):
+        box.calls.append(
+            (
+                "connect",
+                {"host": host, "port": port, "timeout": timeout, "ssl_context": ssl_context},
+            )
+        )
         if box.connect_error:
             raise box.connect_error
         return box

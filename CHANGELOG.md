@@ -7,6 +7,20 @@ the tool surface and configuration may still change between minor releases.
 
 ## [Unreleased]
 
+### Security
+
+- The IMAP server's certificate is now verified. Before, any certificate
+  was accepted and the password could be intercepted on the way. Servers
+  with a self-signed certificate need `SSL_CERT_FILE`.
+- `search_messages` rejects control characters in `sender`, `recipient`,
+  `subject` and `text`; a line break there allowed arbitrary IMAP commands,
+  deleting included.
+- A mail with malformed encoded headers no longer makes every listing of
+  its folder fail.
+- The HTML converter shows the target of links without an end tag and no
+  longer drops the body when `</head>` is omitted.
+- Login errors no longer quote server responses or password characters.
+
 ### Fixed
 
 - `list_messages`, `search_messages` and `list_headers` report the size of

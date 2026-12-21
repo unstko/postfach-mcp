@@ -146,6 +146,8 @@ authentication either way.
   under any other name — DNS-rebinding protection. Behind a proxy or
   tunnel you must add the public host name, or every request fails
   with 421.
+- **The IMAP server's certificate is verified**, chain and host name. For
+  a server with a private CA, point `SSL_CERT_FILE` at its certificate.
 - **Transport security is your job.** The server speaks plain HTTP and
   binds to localhost by default; put a TLS-terminating reverse proxy,
   tunnel, or VPN in front of it. Do not expose the port directly.

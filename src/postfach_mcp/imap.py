@@ -14,6 +14,7 @@ may appear in it, credentials never do.
 from __future__ import annotations
 
 import imaplib
+import ssl
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
@@ -39,7 +40,19 @@ class ImapError(Exception):
 def open_mailbox(account: Account, folder: str | None = None) -> Iterator[MailBox]:
     """Connect, log in, select `folder` (INBOX by default), always log out."""
     try:
-        box = MailBox(account.imap_host, account.imap_port, timeout=TIMEOUT_SECONDS)
+        box = MailBox(
+            account.imap_host,
+            account.imap_port,
+            timeout=TIMEOUT_SECONDS,
+            # Explicit, because imaplib's default context verifies neither the
+            # certificate chain nor the host name: anyone on the path could
+            # pose as the server and collect the password.
+            ssl_context=ssl.create_default_context(),
+        )
+    except ssl.SSLCertVerificationError as err:
+        raise ImapError(
+            f"IMAP server certificate not trusted: {account.imap_host}:{account.imap_port}"
+        ) from err
     except (OSError, imaplib.IMAP4.error) as err:
         raise ImapError(
             f"IMAP server unreachable: {account.imap_host}:{account.imap_port}"
@@ -56,6 +69,14 @@ def open_mailbox(account: Account, folder: str | None = None) -> Iterator[MailBo
             raise ImapError(f"folder not found: {folder}") from err
         except (OSError, imaplib.IMAP4.abort) as err:
             raise ImapError("IMAP connection lost during login") from err
+        except UnicodeEncodeError:
+            # The original message quotes the offending character, which may
+            # be part of the password.
+            raise ImapError("IMAP login failed: user name and password must be ASCII") from None
+        except imaplib.IMAP4.error:
+            # A BAD response. It may quote the LOGIN command, so it must not
+            # reach the client nor, as a cause, a logged traceback.
+            raise ImapError("IMAP login failed") from None
 
         try:
             yield box
