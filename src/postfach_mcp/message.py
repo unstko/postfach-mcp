@@ -17,6 +17,7 @@ from __future__ import annotations
 import html as html_escaping
 import re
 from collections.abc import Sequence
+from email.errors import MessageError
 from email.headerregistry import Address
 from email.message import EmailMessage
 from email.policy import SMTP, EmailPolicy
@@ -60,7 +61,9 @@ class _TextExtractor(HTMLParser):
         "p", "div", "br", "li", "ul", "ol", "tr", "table",
         "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
     }  # fmt: skip
-    SKIP = {"script", "style", "head", "title", "template"}
+    # Not "head": its end tag may be omitted, which would hide the whole body,
+    # and everything in it that carries text is listed here anyway.
+    SKIP = {"script", "style", "title", "template"}
 
     def __init__(self) -> None:
         super().__init__()
@@ -74,6 +77,7 @@ class _TextExtractor(HTMLParser):
             self._skip_depth += 1
             return
         if tag == "a":
+            self._end_link()
             self._href = dict(attrs).get("href")
             self._link_text = []
         if tag in self.BLOCK:
@@ -84,13 +88,22 @@ class _TextExtractor(HTMLParser):
             self._skip_depth = max(0, self._skip_depth - 1)
             return
         if tag == "a":
-            text = "".join(self._link_text).strip()
-            href = self._href or ""
-            self._href = None
-            if href and href not in text and not href.startswith("#"):
-                self.parts.append(f" ({href})")
+            self._end_link()
         if tag in self.BLOCK:
             self.parts.append("\n")
+
+    def close(self) -> None:
+        super().close()
+        self._end_link()
+
+    def _end_link(self) -> None:
+        """Browsers end a link at `</a>`, the next `<a>` or the end of the
+        document; its target must become visible in all three cases."""
+        text = "".join(self._link_text).strip()
+        href = self._href or ""
+        self._href = None
+        if href and href not in text and not href.startswith("#"):
+            self.parts.append(f" ({href})")
 
     def handle_data(self, data: str) -> None:
         if self._skip_depth:
@@ -112,12 +125,30 @@ def html_to_text(html: str) -> str:
 
 def _header(msg: Any, name: str) -> str | None:
     values = msg.headers.get(name.lower()) or ()
-    return values[0].strip() if values else None
+    return _encodable(values[0].strip()) if values else None
+
+
+def _encodable(value: str) -> str:
+    """Replace lone surrogates, which raw 8-bit headers and some charsets
+    produce and which would make the whole JSON response fail."""
+    return value.encode("utf-8", "replace").decode("utf-8")
 
 
 def _sender(msg: Any) -> str:
-    values = getattr(msg, "from_values", None)
-    return values.full if values else msg.from_
+    # imap-tools raises on malformed encoded words. One such mail must not
+    # take down the listing of its folder, so the raw header steps in.
+    try:
+        values = getattr(msg, "from_values", None)
+        return _encodable(values.full if values else msg.from_)
+    except (ValueError, MessageError):
+        return _header(msg, "from") or ""
+
+
+def _subject(msg: Any) -> str:
+    try:
+        return _encodable(msg.subject)
+    except (ValueError, MessageError):
+        return _header(msg, "subject") or ""
 
 
 def threading_headers(msg: Any) -> tuple[str | None, list[str]]:
@@ -137,7 +168,7 @@ def summarize(msg: Any) -> dict[str, Any]:
         "uid": str(msg.uid),
         "date": msg.date.isoformat() if msg.date else None,
         "from": _sender(msg),
-        "subject": msg.subject,
+        "subject": _subject(msg),
         "seen": "\\Seen" in msg.flags,
         # Not `size`: listings fetch headers only, and that attribute is
         # the length of what was fetched.
@@ -154,12 +185,19 @@ def pick_headers(msg: Any, names: Sequence[str]) -> dict[str, list[str]]:
     for name in names:
         values = msg.headers.get(name.lower()) or ()
         if values:
-            picked[name] = [value.strip() for value in values]
+            picked[name] = [_encodable(value.strip()) for value in values]
     return picked
 
 
 def full(msg: Any, folder: str, max_body_chars: int = MAX_BODY_CHARS) -> dict[str, Any]:
     """The reading view: headers, one body text, attachment metadata only."""
+    try:
+        return _full(msg, folder, max_body_chars)
+    except (ValueError, MessageError) as err:
+        raise ValueError(f"message uid {msg.uid} cannot be decoded (malformed encoding)") from err
+
+
+def _full(msg: Any, folder: str, max_body_chars: int) -> dict[str, Any]:
     body = msg.text or ""
     source = "text"
     if not body.strip() and (msg.html or "").strip():
@@ -172,20 +210,24 @@ def full(msg: Any, folder: str, max_body_chars: int = MAX_BODY_CHARS) -> dict[st
         "folder": folder,
         "date": msg.date.isoformat() if msg.date else None,
         "from": _sender(msg),
-        "to": list(msg.to),
-        "cc": list(msg.cc),
-        "reply_to": list(msg.reply_to),
-        "subject": msg.subject,
+        "to": [_encodable(a) for a in msg.to],
+        "cc": [_encodable(a) for a in msg.cc],
+        "reply_to": [_encodable(a) for a in msg.reply_to],
+        "subject": _subject(msg),
         "message_id": _header(msg, "message-id"),
         "in_reply_to": _header(msg, "in-reply-to"),
         "references": references.split() if references else [],
         "body": {
             "source": source,
-            "text": body[:max_body_chars],
+            "text": _encodable(body[:max_body_chars]),
             "truncated": truncated,
         },
         "attachments": [
-            {"filename": a.filename, "content_type": a.content_type, "size": a.size}
+            {
+                "filename": _encodable(a.filename),
+                "content_type": _encodable(a.content_type),
+                "size": a.size,
+            }
             for a in msg.attachments
         ],
         "seen": "\\Seen" in msg.flags,

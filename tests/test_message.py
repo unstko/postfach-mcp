@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from email import message_from_bytes, policy
 
@@ -27,6 +28,65 @@ class TestHtmlToText:
     def test_link_equal_to_text_not_repeated(self):
         html = '<a href="https://a.example/">https://a.example/</a>'
         assert message.html_to_text(html) == "https://a.example/"
+
+    def test_unclosed_link_still_shows_its_target(self):
+        html = '<a href="https://evil.example/">https://bank.example'
+        assert message.html_to_text(html) == "https://bank.example (https://evil.example/)"
+
+    def test_link_ended_by_the_next_link_still_shows_its_target(self):
+        html = '<a href="https://evil.example/">Bank <a href="https://ok.example/">OK</a>'
+        text = message.html_to_text(html)
+        assert text == "Bank  (https://evil.example/)OK (https://ok.example/)"
+
+    def test_omitted_head_end_tag_does_not_hide_the_body(self):
+        html = "<html><head><title>T</title><style>x</style><body><p>Visible</p>"
+        assert message.html_to_text(html) == "Visible"
+
+
+def real_message(raw: bytes) -> MailMessage:
+    return MailMessage([(b"1 (UID 5 FLAGS () BODY[] {%d}" % len(raw), raw), b")"])
+
+
+# Encoded words that imap-tools raises on, or decodes to lone surrogates that
+# no JSON response can carry. Anyone can put them into a mail.
+HOSTILE_WORDS = [b"=?utf-8?b?a?=", b"=?undefined?q?a?=", b"=?idna?q?=ff?=", b"=?utf-7?q?+2AA-?="]
+
+
+class TestHostileMail:
+    @pytest.mark.parametrize("word", HOSTILE_WORDS)
+    def test_summary_survives(self, word):
+        raw = b"Subject: " + word + b"\r\nFrom: " + word + b" <a@example.org>\r\n\r\n"
+        summary = message.summarize(real_message(raw))
+        assert summary["uid"] == "5"
+        assert "a@example.org" in summary["from"]
+        json.dumps(summary, ensure_ascii=False).encode()
+
+    def test_undecodable_subject_is_shown_raw(self):
+        summary = message.summarize(real_message(b"Subject: =?utf-8?b?a?=\r\n\r\n"))
+        assert summary["subject"] == "=?utf-8?b?a?="
+
+    def test_raw_8bit_headers_survive(self):
+        raw = b"List-Id: \xe4\r\nMessage-ID: <\xe4>\r\nReferences: <\xe4>\r\n\r\nx"
+        picked = message.pick_headers(real_message(raw), ["List-Id"])
+        json.dumps(picked, ensure_ascii=False).encode()
+        json.dumps(message.full(real_message(raw), "INBOX"), ensure_ascii=False).encode()
+
+    def test_surrogates_in_the_body_survive(self):
+        raw = b"Content-Type: text/plain; charset=utf-7\r\n\r\na+2AA-b"
+        result = message.full(real_message(raw), "INBOX")
+        json.dumps(result, ensure_ascii=False).encode()
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            b"To: =?utf-8?b?a?= <a@example.org>\r\n\r\nx",
+            b"Content-Type: text/plain; charset=undefined\r\n\r\nx",
+            b'Content-Type: application/pdf; name="=?utf-8?b?a?="\r\n\r\nx',
+        ],
+    )
+    def test_undecodable_message_is_explained(self, raw):
+        with pytest.raises(ValueError, match="uid 5 cannot be decoded"):
+            message.full(real_message(raw), "INBOX")
 
 
 class TestHeaderSafety:
