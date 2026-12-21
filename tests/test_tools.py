@@ -166,6 +166,15 @@ class TestSearchMessages:
         )  # fmt: skip
         assert not [c for c in fake_mailbox.calls if c[0] == "fetch"]
 
+    @pytest.mark.parametrize("field", ["sender", "recipient", "subject", "text"])
+    def test_command_injection_rejected(self, server, fake_mailbox, field):
+        # A line break ends the SEARCH; what follows is a command of its own.
+        call_error(
+            server, "search_messages", f"invalid characters.*{field}",
+            **{field: "x\r\nA1 DELETE Archive\r\nA2 NOOP "},
+        )  # fmt: skip
+        assert fake_mailbox.calls == []
+
 
 class TestListHeaders:
     def test_empty_folder_skips_the_fetch(self, server, fake_mailbox):

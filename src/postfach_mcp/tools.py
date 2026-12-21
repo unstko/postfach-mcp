@@ -173,6 +173,17 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         limit: int = 20,
     ) -> dict[str, Any]:
         criteria_kwargs: dict[str, Any] = {}
+        # imap-tools quotes only '"' and '\' — a line break would end the
+        # SEARCH and turn the rest of the value into a command of its own.
+        for field, value in (
+            ("sender", sender),
+            ("recipient", recipient),
+            ("subject", subject),
+            ("text", text),
+            ("header_name", header_name),
+            ("header_value", header_value),
+        ):
+            message.ensure_header_safe(value or "", field)
         if sender:
             criteria_kwargs["from_"] = sender
         if recipient:
@@ -184,10 +195,6 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         if header_value and not header_name:
             raise ValueError("'header_value' requires 'header_name'")
         if header_name:
-            # imap-tools quotes only '"' and '\' — control characters would
-            # tear the IMAP command apart, so they are rejected here.
-            message.ensure_header_safe(header_name, "header_name")
-            message.ensure_header_safe(header_value, "header_value")
             criteria_kwargs["header"] = H(header_name, header_value)
         if unseen_only:
             criteria_kwargs["seen"] = False
