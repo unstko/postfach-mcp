@@ -54,6 +54,8 @@ def open_mailbox(account: Account, folder: str | None = None) -> Iterator[MailBo
             raise ImapError("IMAP login failed (check credentials)") from err
         except MailboxFolderSelectError as err:
             raise ImapError(f"folder not found: {folder}") from err
+        except (OSError, imaplib.IMAP4.abort) as err:
+            raise ImapError("IMAP connection lost during login") from err
 
         try:
             yield box

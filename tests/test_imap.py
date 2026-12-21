@@ -1,3 +1,5 @@
+import imaplib
+
 import pytest
 from imap_tools.errors import MailboxLoginError, MailboxMoveError
 
@@ -24,6 +26,15 @@ def test_login_failure_without_credentials_in_message(fake_mailbox, account):
         with imap.open_mailbox(account):
             pass
     assert account.password not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("error", [TimeoutError("timed out"), imaplib.IMAP4.abort("socket error")])
+def test_connection_lost_during_login(fake_mailbox, account, error):
+    fake_mailbox.login_error = error
+    with pytest.raises(imap.ImapError, match="connection lost during login"):
+        with imap.open_mailbox(account):
+            pass
+    assert fake_mailbox.logged_out
 
 
 def test_unknown_initial_folder(fake_mailbox, account):
