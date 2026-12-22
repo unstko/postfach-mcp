@@ -248,6 +248,22 @@ class TestGetMessage:
     def test_invalid_uid_is_explained(self, server, fake_mailbox, uid):
         call_error(server, "get_message", "invalid uid", folder="INBOX", uid=uid)
 
+    def test_oversized_message_is_refused_before_loading(self, server, fake_mailbox):
+        size = tools.MAX_MESSAGE_BYTES + 1
+        fake_mailbox.add_message("INBOX", FakeMessage(uid="5", size=size))
+        call_error(
+            server, "get_message", rf"message too large: uid 5 has {size} bytes.*25 MB",
+            folder="INBOX", uid="5",
+        )  # fmt: skip
+        assert not [c for c in fake_mailbox.calls if c[0] == "fetch"]
+
+    def test_message_at_the_size_limit_is_read(self, server, fake_mailbox):
+        fake_mailbox.add_message(
+            "INBOX", FakeMessage(uid="5", text="Inhalt", size=tools.MAX_MESSAGE_BYTES)
+        )
+        result = call(server, "get_message", folder="INBOX", uid="5")
+        assert result["body"]["text"] == "Inhalt"
+
 
 class TestCreateDraft:
     def test_draft_lands_in_drafts_folder(self, server, fake_mailbox):

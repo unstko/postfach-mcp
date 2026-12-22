@@ -169,3 +169,26 @@ class TestMoveWithUidMap:
             imap.move_with_uid_map(mb, ["4"], "Archive")
             # imaplib pops response codes on read; a second read is empty.
             assert fake_mailbox.client.response("COPYUID") == ("COPYUID", [None])
+
+
+class TestMessageSize:
+    @pytest.mark.parametrize(
+        ("data", "expected"),
+        [
+            ([b"3 (UID 5 RFC822.SIZE 4200)"], 4200),
+            ([b"3 (RFC822.SIZE 4200 UID 5)"], 4200),
+            # An unsolicited flag update may arrive in the same response.
+            ([b"1 (FLAGS (\\Seen))", b"3 (UID 5 RFC822.SIZE 4200)"], 4200),
+            ([b"3 (UID 5)"], None),
+            ([None], None),
+        ],
+    )
+    def test_parses_the_server_response(self, fake_mailbox, monkeypatch, data, expected):
+        monkeypatch.setattr(fake_mailbox.client, "uid", lambda *args: ("OK", data))
+        assert imap.message_size(fake_mailbox, "5") == expected
+
+    def test_refusal_is_reported_as_an_imap_error(self, fake_mailbox, account, monkeypatch):
+        monkeypatch.setattr(fake_mailbox.client, "uid", lambda *args: ("NO", [b"try later"]))
+        with pytest.raises(imap.ImapError, match="IMAP operation failed"):
+            with imap.open_mailbox(account) as mb:
+                imap.message_size(mb, "5")

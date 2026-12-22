@@ -14,6 +14,7 @@ may appear in it, credentials never do.
 from __future__ import annotations
 
 import imaplib
+import re
 import ssl
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -21,9 +22,11 @@ from contextlib import contextmanager
 from imap_tools import MailBox
 from imap_tools.errors import (
     ImapToolsError,
+    MailboxFetchError,
     MailboxFolderSelectError,
     MailboxLoginError,
 )
+from imap_tools.utils import check_command_status
 
 from .config import Account
 
@@ -145,3 +148,16 @@ def move_with_uid_map(mb: MailBox, uids: Sequence[str], to_folder: str) -> dict[
     mb.move(list(uids), to_folder)
     datas: Sequence[bytes | None] = mb.client.response("COPYUID")[1]
     return parse_copyuid(datas)
+
+
+def message_size(mb: MailBox, uid: str) -> int | None:
+    """The size of a message in bytes, asked for without loading any of it.
+
+    None when the server reports none, which includes an unknown uid."""
+    result = mb.client.uid("FETCH", uid, "(RFC822.SIZE)")
+    check_command_status(result, MailboxFetchError)
+    for item in result[1]:
+        match = re.search(rb"RFC822\.SIZE (\d+)", item or b"")
+        if match:
+            return int(match.group(1))
+    return None

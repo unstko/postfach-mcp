@@ -165,6 +165,9 @@ authentication either way.
   adding an HTML alternative part.
 - Attachments are reported as metadata only (name, type, size); their
   content is not retrievable.
+- `get_message` refuses messages over 25 MB (whole message, attachments
+  and their encoding included); the size is checked before anything is
+  loaded.
 - Message bodies are capped at 50,000 characters, list/search results at
   100 messages per call, `list_headers` at 500 headers per page; drafts at
   500,000 characters.

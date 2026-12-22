@@ -20,6 +20,8 @@ the tool surface and configuration may still change between minor releases.
 - The HTML converter shows the target of links without an end tag and no
   longer drops the body when `</head>` is omitted.
 - Login errors no longer quote server responses or password characters.
+- `get_message` refuses messages over 25 MB before loading them; a single
+  huge mail could exhaust the server's memory.
 
 ### Fixed
 

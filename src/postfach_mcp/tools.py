@@ -29,6 +29,10 @@ MAX_LIMIT = 100
 LIST_HEADERS_MAX_LIMIT = 500
 MAX_SUBJECT_CHARS = 500
 MAX_BODY_CHARS = 500_000
+# Whole message as the server reports it, attachments and encoding included.
+# Decoding takes many times that much memory.
+MAX_MESSAGE_MB = 25
+MAX_MESSAGE_BYTES = MAX_MESSAGE_MB * 1024 * 1024
 
 # Appended to every tool that returns mail content.
 UNTRUSTED = (
@@ -281,8 +285,9 @@ def register(mcp: MCPServer, settings: Settings) -> None:
         description=(
             "Read one message completely: headers, body text (HTML converted "
             "to text when there is no plain part), attachment metadata — "
-            "attachment contents are never returned. Does not mark the "
-            "message as read. " + UNTRUSTED
+            "attachment contents are never returned. Messages over "
+            f"{MAX_MESSAGE_MB} MB, attachments included, are refused. Does not "
+            "mark the message as read. " + UNTRUSTED
         ),
         annotations=_READ,
     )
@@ -290,6 +295,12 @@ def register(mcp: MCPServer, settings: Settings) -> None:
     def get_message(folder: str, uid: str) -> dict[str, Any]:
         _validate_uids([uid])
         with imap.open_mailbox(account, folder) as mb:
+            size = imap.message_size(mb, uid)
+            if size is not None and size > MAX_MESSAGE_BYTES:
+                raise ValueError(
+                    f"message too large: uid {uid} has {size} bytes, "
+                    f"the limit is {MAX_MESSAGE_BYTES} ({MAX_MESSAGE_MB} MB)"
+                )
             found = list(mb.fetch(uid_list=[uid], mark_seen=False))
         if not found:
             raise ValueError(f"message not found: uid {uid} in folder {folder}")

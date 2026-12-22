@@ -125,10 +125,21 @@ class _FakeFolderManager:
 
 class _FakeImapClient:
     """The slice of imaplib's client that the code under test touches:
-    response codes accumulate per key and are popped on read."""
+    response codes accumulate per key and are popped on read, and UID FETCH
+    answers with the message size."""
 
-    def __init__(self) -> None:
+    def __init__(self, box: FakeMailBox) -> None:
+        self._box = box
         self.untagged: dict[str, list[bytes]] = {}
+
+    def uid(self, command: str, uid: str, parts: str) -> tuple[str, list[bytes | None]]:
+        self._box.calls.append(("client.uid", {"command": command, "uid": uid, "parts": parts}))
+        assert (command, parts) == ("FETCH", "(RFC822.SIZE)")
+        assert self._box.current_folder is not None
+        for number, msg in enumerate(self._box.mailboxes[self._box.current_folder], start=1):
+            if msg.uid == uid:
+                return ("OK", [f"{number} (UID {uid} RFC822.SIZE {msg.size_rfc822})".encode()])
+        return ("OK", [None])
 
     def response(self, code: str) -> tuple[str, list[bytes | None]]:
         data = self.untagged.pop(code, None)
@@ -148,7 +159,7 @@ class FakeMailBox:
         self.connect_error: Exception | None = None
         self.logged_out = False
         self.folder = _FakeFolderManager(self)
-        self.client = _FakeImapClient()
+        self.client = _FakeImapClient(self)
         # COPYUID data the next move() should announce; empty = no UIDPLUS.
         self.copyuid_data: list[bytes] = []
 
