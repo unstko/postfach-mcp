@@ -53,4 +53,13 @@ jobs:
           fetch-depth: 0
       # The deployment pulls this branch, never main: only commits that
       # passed CI reach production. ("geprueft" is German for "vetted".)
-      - run: git push origin HEAD:geprueft
+      # If main has moved on, the newer run does the approving. Pushing from here would
+      # be rejected and turn a harmless run red. No `| cut`: without pipefail, a network
+      # error would look like an outdated run.
+      - run: |
+          line=$(git ls-remote --exit-code origin refs/heads/main)
+          if [ "${line%%[[:space:]]*}" != "$GITHUB_SHA" ]; then
+            echo "::notice::main has moved on, the newer run approves."
+            exit 0
+          fi
+          git push origin HEAD:geprueft
